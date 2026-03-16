@@ -1,0 +1,110 @@
+import requests
+from bs4 import BeautifulSoup
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
+
+BOT_TOKEN = "8131430227:AAH6myN5Zv9WSXm4tQDK-VP2eQt-ROrFxOg"
+
+
+# ---------- SCRAPE PRODUCT DETAILS ----------
+def get_product_details(url):
+
+    headers = {
+        "User-Agent": "Mozilla/5.0"
+    }
+
+    response = requests.get(url, headers=headers)
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    title = None
+    price = None
+    image = None
+
+    # Amazon
+    if "amazon" in url:
+        title = soup.find(id="productTitle")
+        price = soup.find("span", {"class": "a-price-whole"})
+        image = soup.find(id="landingImage")
+
+    # Flipkart
+    elif "flipkart" in url:
+        title = soup.find("span", {"class": "B_NuCI"})
+        price = soup.find("div", {"class": "_30jeq3 _16Jk6d"})
+        image = soup.find("img", {"class": "_396cs4"})
+
+    return {
+        "title": title.text.strip() if title else "Not found",
+        "price": price.text.strip() if price else "Not found",
+        "image": image["src"] if image else None
+    }
+
+
+# ---------- SEARCH PRODUCT ON OTHER SITE ----------
+def search_flipkart(product_name):
+
+    url = f"https://www.flipkart.com/search?q={product_name.replace(' ','+')}"
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    res = requests.get(url, headers=headers)
+    soup = BeautifulSoup(res.text, "html.parser")
+
+    try:
+        title = soup.find("div", {"class": "_4rR01T"}).text
+        price = soup.find("div", {"class": "_30jeq3 _1_WHN1"}).text
+
+        return {
+            "title": title,
+            "price": price
+        }
+
+    except:
+        return {
+            "title": "Not found",
+            "price": "Not found"
+        }
+
+
+# ---------- TELEGRAM COMMAND ----------
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Send product name and link.\n\nExample:\niPhone 13 https://amazon.in/xxxxx"
+    )
+
+
+# ---------- MESSAGE HANDLER ----------
+async def compare_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    text = update.message.text
+
+    try:
+        product_name = text.split("http")[0].strip()
+        product_link = "http" + text.split("http")[1]
+
+        main_product = get_product_details(product_link)
+        flipkart_product = search_flipkart(product_name)
+
+        message = f"""
+🛒 Product Comparison
+
+🔹 Source Product
+Title: {main_product['title']}
+Price: {main_product['price']}
+
+🔹 Flipkart Result
+Title: {flipkart_product['title']}
+Price: {flipkart_product['price']}
+"""
+
+        await update.message.reply_text(message)
+
+    except:
+        await update.message.reply_text("Invalid format. Send: ProductName + Link")
+
+
+# ---------- MAIN ----------
+app = ApplicationBuilder().token(BOT_TOKEN).build()
+
+app.add_handler(CommandHandler("start", start))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, compare_product))
+
+app.run_polling()
